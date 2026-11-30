@@ -23,7 +23,7 @@ tag-filter .osc change files directly — they miss deletions; the CI keeps
 a FULL pbf current and this script filters the full pbf, so deletions and
 tag-flips are handled correctly by construction.
 
-ID CANON (docs/plan/THREAT-TIERS-CORRECTION-2026-07-02.md §1): every OSM id
+ID CANON (docs/plan/archive/THREAT-TIERS-CORRECTION-2026-07-02.md §1): every OSM id
 is emitted as `overpass-<osmid>` for nodes and `overpass-w<osmid>` for ways —
 the app-wide canonical form that every consumer keys on (cameraEdgeIndex.ts,
 precompute-camera-edges.py, cameraSupplyService.ts). The prior `node/<id>` /
@@ -110,7 +110,12 @@ def parse_direction(tags) -> float | None:
     m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)", s)  # arc "A-B"
     if m:
         a = float(m.group(1))
-        arc = (float(m.group(2)) - a) % 360.0  # width, wrapping through 0
+        b = float(m.group(2))
+        # OSM/DeFlock tags omnidirectional cameras as "0-360" (issue #106):
+        # a full-circle span has no single facing bearing → return None.
+        if b - a >= 360.0:
+            return None
+        arc = (b - a) % 360.0  # width, wrapping through 0
         return (a + arc / 2.0) % 360.0
     return None
 

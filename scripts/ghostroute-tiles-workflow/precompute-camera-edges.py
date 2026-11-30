@@ -129,6 +129,11 @@ from datetime import datetime, timezone
 from typing import Optional
 
 
+# The tiers the APP actually ingests. src/services/threatTiers.ts is the source of truth:
+# alpr=avoidable, speed/redlight=warn (both ingested), camera/gunshot=off (dropped on load).
+# Keep this in sync with isIngestedType() there.
+INGESTED_TIERS = {"alpr", "speed", "redlight"}
+
 # ── Tunable constants (mirror docstring §"Per-camera coverage policy") ──────
 # Documented Flock Falcon FOV. These MUST match the on-device truth
 # predicate in src/services/routingService.ts so the exclusion set
@@ -188,7 +193,12 @@ def parse_camera_direction(raw):
     m = _re.fullmatch(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)", s)  # arc "A-B"
     if m:
         a = float(m.group(1))
-        arc = (float(m.group(2)) - a) % 360.0  # width, wrapping through 0
+        b = float(m.group(2))
+        # OSM/DeFlock tags omnidirectional cameras as "0-360" (issue #106):
+        # a full-circle span has no single facing bearing → return None.
+        if b - a >= 360.0:
+            return None
+        arc = (b - a) % 360.0  # width, wrapping through 0
         return (a + arc / 2.0) % 360.0
     return None
 
@@ -773,6 +783,11 @@ def main() -> int:
                         help="State id (e.g. 'california') — written into the sidecar for traceability")
     parser.add_argument("--output", required=True,
                         help="Path to write cameras-edges.json")
+    parser.add_argument("--tiers", choices=("ingested", "all"), default="ingested",
+                        help="which threat tiers to resolve and ship. 'ingested' (default) "
+                             "skips camera/gunshot, which the app deletes on load — 45%% "
+                             "smaller sidecars and far fewer probes. 'all' restores the "
+                             "pre-2026-08-11 behaviour.")
     parser.add_argument("--edge-walk-filter", action="store_true",
                         help="A-14 / A-P3-T3: FormPath edge-walk every in-cone shape on the "
                              "target engine and DROP shapes that error 233, so the runtime "
@@ -829,6 +844,39 @@ def main() -> int:
         c for c in all_cameras
         if sw_lat <= c["lat"] <= ne_lat and sw_lon <= c["lon"] <= ne_lon
     ]
+
+    # TIER FILTER (2026-08-11). The app DELETES the `camera` and `gunshot` tiers on load —
+    # src/services/cameraEdgeIndex.ts drops any row failing isIngestedType() BEFORE the
+    # catalog insert, and threatTiers.ts has both at mode:'off', readsLane:false. So every
+    # byte we spend resolving and shipping them is discarded on device. Measured on the
+    # published district-of-columbia sidecar: 210,525 of 465,031 bytes — 45.3% of the file —
+    # is tier the app throws away. Dropping them here also removes their /locate probes from
+    # the per-state loop, which is 92% of the bake's wall clock.
+    #
+    # It further makes the coverage metric honest by construction: `camera` is generic CCTV
+    # (man_made=surveillance + surveillance:type=camera, ~358k nodes in taginfo, no road
+    # predicate at all), so a doorbell camera with no drivable road nearby counted as a
+    # coverage FAILURE and dominated the denominator — DC read 35.4% while its ALPR cameras
+    # resolved 96/96. See SOP §8.14.
+    #
+    # `--tiers all` restores the previous behaviour. Keep that escape hatch: promoting a tier
+    # from mode:'off' would need these rows back, and that means a re-bake.
+    skipped_tiers: dict[str, int] = {}
+    if args.tiers == "ingested":
+        kept = []
+        for c in in_bbox:
+            t = c.get("type") or "alpr"     # untyped legacy rows are ALPR downstream
+            if t in INGESTED_TIERS:
+                kept.append(c)
+            else:
+                skipped_tiers[t] = skipped_tiers.get(t, 0) + 1
+        if skipped_tiers:
+            print(f"[{args.state_id}] tier filter: dropped "
+                  f"{sum(skipped_tiers.values())} non-ingested cameras "
+                  f"({', '.join(f'{k}:{v}' for k, v in sorted(skipped_tiers.items()))}) "
+                  f"— the app discards these on load")
+        in_bbox = kept
+
     print(f"[{args.state_id}] {len(in_bbox)} cameras in bbox of {len(all_cameras)} total")
 
     # Empty-state shortcut: skip locator init and write empty sidecar.
@@ -975,6 +1023,22 @@ def main() -> int:
     resolved = len(out_cameras)
     total_cameras = len(in_bbox)
     no_edge_frac = (cameras_with_no_edges / total_cameras) if total_cameras else 0.0
+
+    # PER-TIER totals. The single all-tier fraction above is not a usable gate: it is
+    # dominated by whichever tier happens to be numerous, and on 2026-08-07 that made DC
+    # read 35.4% while its ALPR coverage was perfect. A gate must be computed over the
+    # tiers that actually drive avoidance, so record the breakdown rather than one number.
+    resolved_ids = {c["id"] for c in out_cameras}
+    by_tier: dict[str, dict[str, int]] = {}
+    for c in in_bbox:
+        t = c.get("type") or "alpr"
+        e = by_tier.setdefault(t, {"total": 0, "resolved": 0})
+        e["total"] += 1
+        if c["id"] in resolved_ids:
+            e["resolved"] += 1
+    ing_total = sum(v["total"] for k, v in by_tier.items() if k in INGESTED_TIERS)
+    ing_resolved = sum(v["resolved"] for k, v in by_tier.items() if k in INGESTED_TIERS)
+    ing_no_edge_frac = ((ing_total - ing_resolved) / ing_total) if ing_total else 0.0
     result = {
         "version": "2",
         "generatedAt": datetime.now(timezone.utc).isoformat(),
@@ -986,6 +1050,13 @@ def main() -> int:
             "resolvedCameras": resolved,
             "camerasWithNoEdges": cameras_with_no_edges,
             "camerasWithNoEdgesFrac": round(no_edge_frac, 4),
+            # The gate-able numbers (see gate-camera-coverage.py). `ingested*` covers only
+            # the tiers the app keeps; the all-tier figures above stay INFORMATIONAL.
+            "tierMode": args.tiers,
+            "byTier": by_tier,
+            "ingestedTotal": ing_total,
+            "ingestedResolved": ing_resolved,
+            "ingestedNoEdgeFrac": round(ing_no_edge_frac, 4),
             "edgesPerCameraMean": round(edges_total / resolved, 3) if resolved else 0,
             "camerasWithDirectionalPair": cameras_with_directional_pair,
             "camerasViaFallback": cameras_via_fallback,
@@ -1001,10 +1072,15 @@ def main() -> int:
 
     # CI gate (A-P1-T1 [EMPIRICAL-GATE]): flag a high no-edge fraction rather
     # than silently shipping a sparse sidecar.
-    if total_cameras and no_edge_frac >= 0.05:
-        print(f"[{args.state_id}] WARNING: {no_edge_frac:.1%} of cameras had no "
-              f"resolvable edge (gate is <5%) — sidecar may under-cover.",
+    if ing_total and ing_no_edge_frac >= 0.05:
+        print(f"[{args.state_id}] WARNING: {ing_no_edge_frac:.1%} of INGESTED-tier cameras "
+              f"({ing_total - ing_resolved}/{ing_total}) had no resolvable edge — "
+              f"gate-camera-coverage.py will FAIL this state (threshold 5%).",
               file=sys.stderr)
+    elif total_cameras and no_edge_frac >= 0.05:
+        print(f"[{args.state_id}] note: {no_edge_frac:.1%} of ALL-tier cameras had no "
+              f"resolvable edge, but ingested tiers are at {ing_no_edge_frac:.1%} — "
+              f"informational only, not gated.", file=sys.stderr)
 
     avg_edges = (edges_total / len(out_cameras)) if out_cameras else 0
     print(f"[{args.state_id}] DONE: {len(out_cameras)} cameras resolved, "
