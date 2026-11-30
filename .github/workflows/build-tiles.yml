@@ -304,12 +304,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           FORCE='${{ github.event.inputs.force_rebuild }}'
-          PBF_URL="https://download.geofabrik.de/${{ matrix.path }}-latest.osm.pbf"
+          P="${{ matrix.path }}"
+          PBF_URL="https://download.geofabrik.de/${P}/${P##*/}-latest.osm.pbf"
           ASSET="ghostroute_${{ matrix.id }}_tiles.tar"
 
-          # Geofabrik's HEAD response carries a Last-Modified header
-          # in HTTP date format. Convert to epoch for comparison.
-          UPSTREAM_HEADER=$(curl -sI --max-time 30 "$PBF_URL" | grep -i '^last-modified:' | sed 's/^[Ll]ast-[Mm]odified:[[:space:]]*//' | tr -d '\r\n')
+          # Geofabrik's <name>-latest.osm.pbf answers 307 to a dated file
+          # whose HEAD response carries the Last-Modified header in HTTP date
+          # format: follow the redirect and read the final response's header.
+          UPSTREAM_HEADER=$(curl -sIL --max-time 30 "$PBF_URL" | grep -i '^last-modified:' | tail -1 | sed 's/^[Ll]ast-[Mm]odified:[[:space:]]*//' | tr -d '\r\n')
           if [ -z "$UPSTREAM_HEADER" ]; then
             echo "No Last-Modified header from upstream — assume rebuild needed."
             echo "needs_rebuild=true" >> "$GITHUB_OUTPUT"
@@ -362,7 +364,8 @@ jobs:
       - name: Download OSM extract
         if: steps.check.outputs.needs_rebuild == 'true'
         run: |
-          URL="https://download.geofabrik.de/${{ matrix.path }}-latest.osm.pbf"
+          P="${{ matrix.path }}"
+          URL="https://download.geofabrik.de/${P}/${P##*/}-latest.osm.pbf"
           curl -fL --retry 3 --retry-delay 5 -o region.osm.pbf "$URL"
           ls -lh region.osm.pbf
 

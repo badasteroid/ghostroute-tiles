@@ -115,7 +115,14 @@ jobs:
           # <region>-latest.osm.pbf layout (GWDG/openstreetmap.fr both 404 it),
           # and a per-state failure no longer freezes the catalog now that the
           # catalog job runs with if: always() + a coverage floor.
-          URL="https://download.geofabrik.de/${{ matrix.path }}-latest.osm.pbf"
+          #
+          # Geofabrik serves each US state as <path>/<name>-latest.osm.pbf
+          # (e.g. north-america/us/texas/texas-latest.osm.pbf). The old flat
+          # <path>-latest.osm.pbf answered 404 while Geofabrik moved to this
+          # layout (2026-11-14..21: up to 52/52 states failed) and now only
+          # 301-redirects, so the URL is built in the new layout directly.
+          P="${{ matrix.path }}"
+          URL="https://download.geofabrik.de/${P}/${P##*/}-latest.osm.pbf"
           for attempt in 1 2 3 4; do
             if curl -fL --retry 6 --retry-delay 15 --retry-all-errors \
                     --retry-connrefused --max-time 900 -o region.osm.pbf "$URL"; then
