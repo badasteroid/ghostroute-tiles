@@ -47,7 +47,7 @@ REPO="${TILES_REPO:-badasteroid/ghostroute-tiles}"
 TAG="${RELEASE_TAG:-tiles-latest}"
 WORK="${WORK:-$PWD/nat-build}"
 US_PBF_URL="${US_PBF_URL:-https://download.geofabrik.de/north-america/us-latest.osm.pbf}"
-PR_PBF_URL="${PR_PBF_URL:-https://download.geofabrik.de/north-america/us/puerto-rico-latest.osm.pbf}"
+PR_PBF_URL="${PR_PBF_URL:-https://download.geofabrik.de/north-america/us/puerto-rico/puerto-rico-latest.osm.pbf}"
 BAND_MAX_BYTES="${BAND_MAX_BYTES:-1900000000}"
 # OpenAddresses regional COLLECTION zips (spec §4.5). Four US regions cover all states;
 # each is a ZIP64 of per-source CSVs us/<st>/<source>.csv + a root LICENSE.txt attribution

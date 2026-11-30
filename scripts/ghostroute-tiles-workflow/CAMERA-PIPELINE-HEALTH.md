@@ -58,6 +58,27 @@ grep -rn "releases/latest" src/services/*.ts   # expect ZERO matches
 PASS = workflow `active` + a run within ~24h + a state asset `updated_at` within ~24h + no
 `src/services/*.ts` match for `/releases/latest`.
 
+## Findings 2026-11-30 — North Dakota frozen 40 days, Geofabrik layout change, workflows auto-disabled
+
+MEASURED 2026-11-30 (`gh run view`, OSM API, Geofabrik HEAD requests, the guard on that day's extract):
+
+1. **North Dakota publish blocked 2026-10-21..11-21 (every run).** `north-dakota camera count 277 < 70%
+   of previous 782`. The drop is REAL: OSM changeset 190720568 (2026-10-19) deleted 505 ALPR nodes that
+   one account created 2026-08-18..10-14 (its comment says it deletes erroneous ALPRs); 25 of 40 sampled
+   nodes of the 782-camera release were deleted by it. The count was 277 in every run and 297 on
+   2026-11-30 (alpr 172, camera 123, gunshot 2). Same deadlock class as Wyoming 2026-09-03: ratified @297.
+   Until this lands, North Dakota devices keep the 782-camera file, 505 of them deleted upstream.
+2. **Geofabrik moved US states to `<path>/<name>-latest.osm.pbf`.** The flat `<path>-latest.osm.pbf`
+   answered HTTP 404 during the move (3-10 states failed daily 2026-11-14..20, all 52 on 2026-11-21) and
+   now only 301-redirects. `build-cameras.yml`, `build-tiles.yml` (both URLs) and `build-national.sh`
+   (Puerto Rico) now build the new URL directly; all 52 regions answer 200 there. `build-tiles.yml`'s
+   skip check now follows the 307 to the dated file (`curl -sIL`, last Last-Modified) — without `-L` it
+   read no Last-Modified header at all and rebuilt every state.
+3. **Both scheduled workflows were disabled by GitHub on 2026-11-21** (`disabled_inactivity`: no push to
+   the repo for 60 days; the last push was 2026-09-22). No camera file has been refreshed since. They must
+   be re-enabled (`gh workflow enable`) after this fix merges; the 60-day rule will disable them again
+   without repository activity (tracked on the ghostroute board).
+
 ## Findings 2026-09-03 — 14-day SILENT freeze, root-caused and fixed
 
 Cameras were frozen 2026-08-20..09-02 (last good catalog 2026-08-19). **Two independent bugs**,

@@ -5,6 +5,11 @@
       "count": 143,
       "ratifiedAt": "2026-09-03",
       "reason": "Upstream OSM removal of a bulk ALPR import; count stable 138-144 across 14 daily runs 2026-08-20..09-02; no tiles-repo change since 2026-07-03. Prior released baseline 546 was frozen by the publish-block deadlock."
+    },
+    "north-dakota": {
+      "count": 297,
+      "ratifiedAt": "2026-11-30",
+      "reason": "Upstream OSM removal: changeset 190720568 (2026-10-19; its comment says it deletes erroneous ALPRs added by one mapper) deleted 505 ALPR nodes that one account created 2026-08-18..10-14 (25 of 40 sampled nodes of the 782-camera release). Count 277 in every daily run 2026-10-21..11-20 and 297 on 2026-11-30 (alpr 172, camera 123, gunshot 2) from build-camera-extract.py on that day's Geofabrik PBF; no tiles-repo code change since 2026-09-21. Prior released baseline 782 was frozen by the publish-block deadlock."
     }
   }
 }
