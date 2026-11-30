@@ -1,0 +1,25 @@
+name: Workflow Keepalive
+
+# GitHub disables scheduled workflows after 60 days without a commit to the repo.
+# This monthly keepalive re-enables the camera workflows automatically so daily
+# camera freshness never silently stalls.
+on:
+  schedule:
+    - cron: '0 9 1 * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-enable scheduled camera workflows
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for wf in build-cameras.yml cameras-freshness-watch.yml; do
+            echo "Ensuring $wf is enabled..."
+            gh workflow enable "$wf" --repo "${{ github.repository }}" || true
+          done
